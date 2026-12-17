@@ -27,8 +27,29 @@ const streamEvents = require('stream-events');
 
 import type nodeFetch from 'node-fetch' with {'resolution-mode': 'import'};
 
-const fetch = (...args: Parameters<typeof nodeFetch>) =>
-  import('node-fetch').then(({default: fetch}) => fetch(...args));
+// node-fetch 3 dropped the `timeout` option, so enforce it with an AbortSignal.
+// Like node-fetch 2, the timer covers connecting and receiving headers only, so
+// large response bodies that stream for longer than `timeout` are not cut off.
+const fetch = async (
+  ...[url, init = {}]: Parameters<typeof nodeFetch>
+): Promise<f.Response> => {
+  const {default: nodeFetch} = await import('node-fetch');
+  // `timeout` is no longer in node-fetch 3's RequestInit type; it is still passed through.
+  const timeout = (init as {timeout?: number}).timeout;
+  if (!timeout) {
+    return nodeFetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    return await nodeFetch(url, {
+      ...init,
+      signal: controller.signal as f.RequestInit['signal'],
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 export interface CoreOptions {
   method?: string;
